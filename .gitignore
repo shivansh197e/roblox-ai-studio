@@ -1,0 +1,7 @@
+﻿.venv/
+__pycache__/
+*.pyc
+episodes/**/*.png
+episodes/**/*.mp4
+episodes/**/*.wav
+*.blend1
