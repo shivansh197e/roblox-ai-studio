@@ -10,6 +10,7 @@ from blender.rig_kit import spawn_character, set_pose
 
 
 FACE_DIR = os.path.join(PROJECT_ROOT, "assets", "faces")
+_IMAGE_CACHE = {}
 
 
 def _face_mat(name):
@@ -43,9 +44,19 @@ def _face_mat(name):
     links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
     links.new(tex.outputs["Alpha"], mix.inputs["Fac"])
-    links.new(bsdf.outputs["BSDF"], mix.inputs[1])
-    links.new(trans.outputs["BSDF"], mix.inputs[2])
+    links.new(trans.outputs["BSDF"], mix.inputs[1])
+    links.new(bsdf.outputs["BSDF"], mix.inputs[2])
     links.new(mix.outputs["Shader"], out.inputs["Surface"])
+
+    # EEVEE alpha blend on the Material (not the Object)
+    try:
+        m.blend_method = 'BLENDED'
+    except Exception:
+        pass
+    try:
+        m.surface_render_method = "BLENDED"
+    except Exception:
+        pass
 
     return m
 
@@ -55,7 +66,10 @@ def apply_face(face_plate_obj, expression_name):
     if not os.path.exists(png_path):
         raise FileNotFoundError("Face PNG not found: " + png_path)
 
-    img = bpy.data.images.load(png_path)
+    img = _IMAGE_CACHE.get(png_path)
+    if img is None:
+        img = bpy.data.images.load(png_path, check_existing=True)
+        _IMAGE_CACHE[png_path] = img
 
     mat = None
     for m in face_plate_obj.data.materials:
@@ -75,16 +89,13 @@ def apply_face(face_plate_obj, expression_name):
             break
     tex_node.image = img
 
-    face_plate_obj.pass_index = 0
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    obj_eval = face_plate_obj.evaluated_get(depsgraph)
+    # Blend method + no shadows on the Object
     try:
-        face_plate_obj.surface_render_method = "BLENDED"
+        face_plate_obj.visible_shadow = False
     except Exception:
         pass
     try:
-        face_plate_obj.cast_shadows = False
+        face_plate_obj.surface_render_method = "BLENDED"
     except Exception:
         pass
 
@@ -119,9 +130,14 @@ def keyframe_face_swap(face_plate_obj, swaps_list):
 
     def _swap_handler(scene):
         cur = scene.frame_current
-        key = str(cur)
-        if key in swap_map:
-            apply_face(face_plate_obj, swap_map[key])
+        applicable = None
+        applicable_frame = -1
+        for frame, expr in swaps_list:
+            if frame <= cur and frame > applicable_frame:
+                applicable = expr
+                applicable_frame = frame
+        if applicable:
+            apply_face(face_plate_obj, applicable)
 
     if _swap_handler not in bpy.app.handlers.frame_change_pre:
         bpy.app.handlers.frame_change_pre.append(_swap_handler)
